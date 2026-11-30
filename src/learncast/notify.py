@@ -19,6 +19,8 @@ class Notifier(Protocol):
 
     async def alert(self, text: str) -> None: ...
 
+    async def message(self, text: str) -> None: ...
+
 
 class LogNotifier:
     async def episode_ready(self, title, audio, mime, text, link) -> None:
@@ -26,6 +28,9 @@ class LogNotifier:
 
     async def alert(self, text: str) -> None:
         log.warning("alert: %s", text)
+
+    async def message(self, text: str) -> None:
+        log.info("message: %s", text)
 
 
 class TelegramNotifier:
@@ -74,6 +79,10 @@ class TelegramNotifier:
         async with httpx.AsyncClient(timeout=30.0) as client:
             await self._send_text(client, f"⚠️ learncast: {text}")
 
+    async def message(self, text: str) -> None:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            await self._send_text(client, text)
+
 
 class NtfyNotifier:
     def __init__(self, url: str):
@@ -89,6 +98,10 @@ class NtfyNotifier:
     async def alert(self, text: str) -> None:
         async with httpx.AsyncClient(timeout=30.0) as client:
             await client.post(self.url, content=text.encode(), headers={"Title": "learncast", "Priority": "high"})
+
+    async def message(self, text: str) -> None:
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            await client.post(self.url, content=text.encode(), headers={"Title": "learncast"})
 
 
 def _chunks(text: str, size: int) -> list[str]:

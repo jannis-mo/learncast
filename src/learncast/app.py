@@ -45,6 +45,9 @@ def build_spec(
     drive_files: list[dict] | None = None,
     research_query: str | None = None,
     research_mode: str = "fast",
+    source_quality: str | None = None,
+    max_sources: int | None = None,
+    preview_sources: bool = False,
     course: str | None = None,
     course_filter: list[str] | None = None,
     series: str | None = None,
@@ -68,10 +71,17 @@ def build_spec(
         "length": length,
         "brief": brief,
         "previous_summary": previous_summary,
+        "preview_sources": preview_sources,
         "sources": {
             "urls": urls or [],
             "drive": drive_files or [],
-            "research": {"query": research_query, "mode": research_mode} if research_query else None,
+            "research": (
+                {"query": research_query, "mode": research_mode}
+                | ({"quality": source_quality} if source_quality else {})
+                | ({"max_sources": max_sources} if max_sources else {})
+            )
+            if research_query
+            else None,
             "course": course,
             "course_filter": course_filter or [],
         },
@@ -127,8 +137,11 @@ def build_mcp(service: Service) -> MCPServer:
         description=(
             "Queue a learning podcast episode. Needs at least one source: urls, drive_files "
             "([{id, title?, mime: doc|slides|sheets|pdf}]), research_query (NotebookLM web research), "
-            "or course (+ course_filter to pick sources by title). Set series to get spaced recall "
-            "episodes automatically; exam_date (YYYY-MM-DD) adds an exam drill. Returns the job."
+            "or course (+ course_filter to pick sources by title). For research, source_quality = "
+            "academic | balanced | popular (popular favours well-regarded explainers incl. YouTube); "
+            "preview_sources=true pauses after research so the user can approve the sources in chat. "
+            "Set series to get spaced recall episodes automatically; exam_date (YYYY-MM-DD) adds an "
+            "exam drill. Returns the job."
         )
     )
     def create_episode(
@@ -144,6 +157,9 @@ def build_mcp(service: Service) -> MCPServer:
         drive_files: list[dict] | None = None,
         research_query: str | None = None,
         research_mode: Literal["fast", "deep"] = "fast",
+        source_quality: Literal["academic", "balanced", "popular"] | None = None,
+        max_sources: int | None = None,
+        preview_sources: bool = False,
         course: str | None = None,
         course_filter: list[str] | None = None,
         series: str | None = None,
@@ -157,6 +173,7 @@ def build_mcp(service: Service) -> MCPServer:
                 title=title, type=type, language=language, audience=audience, goal=goal,
                 key_terms=key_terms, must_cover=must_cover, avoid=avoid, urls=urls,
                 drive_files=drive_files, research_query=research_query, research_mode=research_mode,
+                source_quality=source_quality, max_sources=max_sources, preview_sources=preview_sources,
                 course=course, course_filter=course_filter, series=series, exam_date=exam_date,
                 format=format, length=length, brief=brief,
             )
@@ -188,6 +205,32 @@ def build_mcp(service: Service) -> MCPServer:
             return {"job": service.retry(job_id).public_view()}
         except KeyError:
             return {"error": "not found"}
+
+    @mcp.tool(
+        description=(
+            "Episodes waiting for the user to approve their sources (preview_sources). Each candidate has a "
+            "number n, kind (academic/official/reference/media/video/other) and selected flag. Call this when "
+            "the user replies to a source list (e.g. 'OK', 'ohne 3 und 5', 'nimm auch 9')."
+        )
+    )
+    def list_source_previews() -> dict:
+        return {"previews": [j.public_view() for j in service.pending_previews()]}
+
+    @mcp.tool(
+        description=(
+            "Approve the sources of a previewed episode and start production. selected = the final list of "
+            "candidate numbers to use (omit to keep the default selection). extra_urls adds links."
+        )
+    )
+    def approve_sources(job_id: str, selected: list[int] | None = None, extra_urls: list[str] | None = None) -> dict:
+        try:
+            job = service.approve(job_id, selected, extra_urls)
+        except KeyError:
+            return {"error": "not found"}
+        except (ValueError, ValidationError) as exc:
+            return {"error": str(exc)}
+        chosen = [c.idx for c in job.candidates if c.selected]
+        return {"job_id": job.id, "state": job.state.value, "selected": chosen, "quota": service.quota()}
 
     @mcp.tool(description="Audio-overview quota: used in the last 24h, remaining, next free slot.")
     def quota_status() -> dict:

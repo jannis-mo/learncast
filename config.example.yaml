@@ -29,6 +29,13 @@ courses: {}
 #    language: en
 #    audience: "BSc economics student, knows intro macro"
 
+sources:
+  default_quality: balanced          # academic | balanced | popular
+  preview_auto_approve_hours: 24     # previews continue with the default selection after N hours
+  preferred_domains: []              # e.g. [moodle.myuni.example] — treated like academic sources
+  blocked_domains: []
+  trusted_youtube_channels: []       # extends the built-in list (Kurzgesagt, 3Blue1Brown, …)
+
 notify:
   kind: log                   # telegram | ntfy | log
 

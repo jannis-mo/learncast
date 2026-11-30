@@ -12,7 +12,6 @@ import shutil
 
 from .backends.base import (
     Backend,
-    BackendError,
     NeedsAuth,
     PermanentError,
     QuotaExceeded,
@@ -23,6 +22,7 @@ from .config import Settings
 from .feed import media_url
 from .models import EpisodeSpec, EpisodeType, Job, JobState, Sources
 from .notify import Notifier
+from .quality import format_preview
 from .store import Store, utcnow
 
 log = logging.getLogger(__name__)
@@ -51,6 +51,9 @@ class Service:
             data["language"] = (course and course.language) or self.settings.defaults.language
         if not spec.audience:
             data["audience"] = (course and course.audience) or self.settings.defaults.audience
+        r = spec.sources.research
+        if r and "quality" not in r.model_fields_set:
+            data["sources"]["research"]["quality"] = self.settings.sources.default_quality
         return EpisodeSpec.model_validate(data)
 
     def create_episode(self, spec: EpisodeSpec, *, priority: int = PRIORITY_REQUEST) -> Job:
@@ -64,7 +67,7 @@ class Service:
         job = self.store.get(job_id)
         if not job:
             raise KeyError(job_id)
-        if job.state in (JobState.queued, JobState.needs_auth, JobState.failed):
+        if job.state in (JobState.queued, JobState.needs_auth, JobState.failed, JobState.awaiting_approval):
             job.state = JobState.cancelled
             self.store.save(job)
         return job
@@ -111,14 +114,83 @@ class Service:
         return None
 
     # --- worker --------------------------------------------------------------------
+    def _needs_preview(self, job: Job) -> bool:
+        return bool(
+            job.spec.preview_sources
+            and job.spec.sources.research
+            and not job.approved
+            and hasattr(self.backend, "find_candidates")
+        )
+
     async def run_once(self) -> Job | None:
-        if not self._quota_available():
-            return None
-        job = self.store.next_due()
+        quota_ok = self._quota_available()
+        for job in self.store.due_jobs():
+            if self._needs_preview(job):
+                await self._preview(job)  # research only: no audio quota used
+                return self.store.get(job.id)
+            if quota_ok:
+                await self._run(job)
+                return self.store.get(job.id)
+        return None
+
+    # --- source preview --------------------------------------------------------------
+    async def _preview(self, job: Job) -> None:
+        job.state, job.started_at, job.error = JobState.running, utcnow(), None
+        job.attempts += 1
+        self.store.save(job)
+
+        async def progress(msg: str) -> None:
+            log.info("[%s] %s", job.id, msg)
+
+        try:
+            nb_id, cands = await self.backend.find_candidates(job, progress)
+        except Exception as exc:
+            await self._handle_failure(job, exc)
+            return
+        job.notebook_id, job.candidates = nb_id, cands
+        job.state, job.attempts = JobState.awaiting_approval, 0
+        self.store.save(job)
+        await self._message(format_preview(job.spec.title, job.id, cands, job.spec.language))
+
+    def pending_previews(self) -> list[Job]:
+        return self.store.list(limit=20, states=[JobState.awaiting_approval])
+
+    def approve(self, job_id: str, selected: list[int] | None = None, extra_urls: list[str] | None = None) -> Job:
+        job = self.store.get(job_id)
         if not job:
-            return None
-        await self._run(job)
-        return self.store.get(job.id)
+            raise KeyError(job_id)
+        if job.state != JobState.awaiting_approval:
+            raise ValueError(f"job {job_id} is {job.state.value}, not awaiting approval")
+        if selected is not None:
+            valid = {c.idx for c in job.candidates}
+            unknown = sorted(set(selected) - valid)
+            if unknown:
+                raise ValueError(f"unknown source numbers {unknown}; valid: 1..{len(job.candidates)}")
+            for c in job.candidates:
+                c.selected = c.idx in set(selected)
+        if extra_urls:
+            data = job.spec.model_dump()
+            data["sources"]["urls"] = list(dict.fromkeys(data["sources"]["urls"] + extra_urls))
+            job.spec = EpisodeSpec.model_validate(data)
+        if not any(c.selected for c in job.candidates) and not job.spec.sources.urls:
+            raise ValueError("nothing selected")
+        job.approved, job.state, job.not_before = True, JobState.queued, utcnow()
+        self.store.save(job)
+        self._wake.set()
+        return job
+
+    async def _auto_approve(self) -> None:
+        hours = self.settings.sources.preview_auto_approve_hours
+        if not hours:
+            return
+        cutoff = utcnow() - dt.timedelta(hours=hours)
+        for job in self.pending_previews():
+            if job.updated_at < cutoff:
+                try:
+                    self.approve(job.id)
+                    await self._message(f"⏩ {job.spec.title}: continuing with the default source selection.")
+                except ValueError as exc:
+                    log.warning("auto-approve %s failed: %s", job.id, exc)
 
     async def _run(self, job: Job) -> None:
         job.state, job.started_at, job.error = JobState.running, utcnow(), None
@@ -132,39 +204,8 @@ class Service:
 
         try:
             result = await self.backend.produce(job, brief, self.settings.audio_dir, progress)
-        except NeedsAuth as exc:
-            job.state, job.error = JobState.needs_auth, str(exc)
-            self.store.save(job)
-            if self.store.kv_get("auth_alerted") != "1":
-                self.store.kv_set("auth_alerted", "1")
-                await self._alert(
-                    "NotebookLM login needed. Jobs are paused. See the re-login runbook, then call retry/health. "
-                    f"Detail: {exc}"
-                )
-            return
-        except QuotaExceeded as exc:
-            until = utcnow() + QUOTA_BACKOFF
-            self.store.kv_set("quota_blocked_until", until.isoformat())
-            job.state, job.not_before, job.error = JobState.queued, until, f"quota: {exc}"
-            job.attempts -= 1
-            self.store.save(job)
-            return
-        except PermanentError as exc:
-            job.state, job.error, job.finished_at = JobState.failed, str(exc), utcnow()
-            self.store.save(job)
-            await self._alert(f"Episode failed: {job.spec.title}: {exc}")
-            return
-        except (BackendError, Exception) as exc:  # retryable
-            log.exception("job %s failed", job.id)
-            job.error = f"{type(exc).__name__}: {exc}"
-            if job.attempts >= MAX_ATTEMPTS:
-                job.state, job.finished_at = JobState.failed, utcnow()
-                self.store.save(job)
-                link = f" Notebook: https://notebooklm.google.com/notebook/{job.notebook_id}" if job.notebook_id else ""
-                await self._alert(f"Episode failed after {job.attempts} attempts: {job.spec.title}.{link}")
-            else:
-                job.state, job.not_before = JobState.queued, utcnow() + dt.timedelta(minutes=10 * job.attempts)
-                self.store.save(job)
+        except Exception as exc:
+            await self._handle_failure(job, exc)
             return
 
         self.store.kv_set("auth_alerted", "0")
@@ -185,6 +226,44 @@ class Service:
         except Exception:
             log.exception("notification failed for %s", job.id)
         self.schedule_reviews(job)
+
+    async def _handle_failure(self, job: Job, exc: Exception) -> None:
+        if isinstance(exc, NeedsAuth):
+            job.state, job.error = JobState.needs_auth, str(exc)
+            self.store.save(job)
+            if self.store.kv_get("auth_alerted") != "1":
+                self.store.kv_set("auth_alerted", "1")
+                await self._alert(
+                    "NotebookLM login needed. Jobs are paused. See the re-login runbook, then call retry/health. "
+                    f"Detail: {exc}"
+                )
+        elif isinstance(exc, QuotaExceeded):
+            until = utcnow() + QUOTA_BACKOFF
+            self.store.kv_set("quota_blocked_until", until.isoformat())
+            job.state, job.not_before, job.error = JobState.queued, until, f"quota: {exc}"
+            job.attempts -= 1
+            self.store.save(job)
+        elif isinstance(exc, PermanentError):
+            job.state, job.error, job.finished_at = JobState.failed, str(exc), utcnow()
+            self.store.save(job)
+            await self._alert(f"Episode failed: {job.spec.title}: {exc}")
+        else:  # retryable
+            log.error("job %s failed: %s", job.id, exc, exc_info=exc)
+            job.error = f"{type(exc).__name__}: {exc}"
+            if job.attempts >= MAX_ATTEMPTS:
+                job.state, job.finished_at = JobState.failed, utcnow()
+                self.store.save(job)
+                link = f" Notebook: https://notebooklm.google.com/notebook/{job.notebook_id}" if job.notebook_id else ""
+                await self._alert(f"Episode failed after {job.attempts} attempts: {job.spec.title}.{link}")
+            else:
+                job.state, job.not_before = JobState.queued, utcnow() + dt.timedelta(minutes=10 * job.attempts)
+                self.store.save(job)
+
+    async def _message(self, text: str) -> None:
+        try:
+            await self.notifier.message(text)
+        except Exception:
+            log.exception("message failed")
 
     async def _alert(self, text: str) -> None:
         try:
@@ -258,6 +337,7 @@ class Service:
                 ran = None
             if ran is not None:
                 continue  # immediately look for the next due job
+            await self._auto_approve()
             refresh = getattr(self.backend, "refresh_session", None)
             if refresh and utcnow() - last_refresh > dt.timedelta(hours=12):
                 last_refresh = utcnow()

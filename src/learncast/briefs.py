@@ -229,6 +229,8 @@ How to plan (you are the planner; keep the user's effort minimal):
    3-6 key_terms and 2-5 must_cover items in order. Write them in the episode language.
 4. Sources: prefer links and course notebooks over uploads. Use research (fast) for general
    topics; course + course_filter for uni material; urls for specific articles/videos.
+   source_quality: academic (uni/exam, scientific), popular (explainers, YouTube), else balanced.
+   preview_sources=true only if the user wants to approve sources first.
 5. Set series for multi-episode topics; spaced recall episodes are scheduled automatically.
 6. Only write `brief` yourself if the user has special wishes; the built-in template already
    applies retrieval prompts, signaling, segmenting and audio-only rules.

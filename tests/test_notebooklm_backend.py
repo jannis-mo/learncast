@@ -26,6 +26,10 @@ class FakeClient:
         self.sources_by_nb = {"nb-course": [SimpleNamespace(id="c1", title="Kapitel 4 IS-LM"),
                                             SimpleNamespace(id="c2", title="Kapitel 5 Phillips")]}
         self.generate_kwargs = None
+        self.research_queries = []
+        self.research_results = [
+            SimpleNamespace(url=f"https://x{i}.example/a", title=f"web {i}", result_type=1) for i in range(12)
+        ]
         outer = self
 
         class Notebooks:
@@ -65,21 +69,24 @@ class FakeClient:
 
         class Research:
             async def start(self, nb, query, source, mode):
+                outer.research_queries.append(query)
                 return SimpleNamespace(task_id="r1")
 
             async def wait_for_completion(self, nb, task_id, timeout):
                 return SimpleNamespace(
                     task_id="r1",
                     hint="",
-                    sources=[SimpleNamespace(url=f"https://x/{i}", title=f"web {i}", result_type=1) for i in range(12)],
+                    sources=outer.research_results,
                 )
 
             async def import_sources(self, nb, task_id, picked):
                 res = []
+                outer.imported = list(picked)
                 for s in picked:
-                    src = SimpleNamespace(id=f"r-{s.title}", title=s.title)
+                    title = s["title"] if isinstance(s, dict) else s.title
+                    src = SimpleNamespace(id=f"r-{title}", title=title)
                     outer.sources_by_nb[nb].append(src)
-                    res.append({"id": src.id, "title": s.title})
+                    res.append({"id": src.id, "title": title})
                 return res
 
         class Artifacts:
@@ -182,3 +189,31 @@ async def test_rate_limit_maps_to_quota(backend, tmp_path):
     backend.fake.rate_limited = True
     with pytest.raises(QuotaExceeded):
         await backend.produce(make_job(sources={"course": "makro-2"}), "B", tmp_path, noop)
+
+
+async def test_academic_quality_ranks_and_blocks(backend, tmp_path):
+    backend.fake.research_results = [
+        SimpleNamespace(url="https://www.quora.com/q", title="quora", result_type=1),
+        SimpleNamespace(url="https://seo.example/top10", title="seo", result_type=1),
+        SimpleNamespace(url="https://www.snb.ch/x", title="snb", result_type=1),
+        SimpleNamespace(url="https://de.wikipedia.org/wiki/X", title="wiki", result_type=1),
+        SimpleNamespace(url="https://www.sciencedirect.com/x", title="paper", result_type=1),
+    ]
+    job = make_job(sources={"research": {"query": "Leitzins", "quality": "academic", "max_sources": 2}})
+    await backend.produce(job, "B", tmp_path, noop)
+    assert "wissenschaftliche Quellen" in backend.fake.research_queries[0]
+    imported = [d["title"] for d in backend.fake.imported]
+    assert imported == ["paper", "snb"]
+
+
+async def test_preview_candidates_then_import_approved(backend, tmp_path):
+    job = make_job(sources={"research": {"query": "Leitzins", "max_sources": 3}}, preview_sources=True)
+    nb, cands = await backend.find_candidates(job, noop)
+    assert nb == "nb-new" and len(cands) == 12 and sum(c.selected for c in cands) == 3
+    for c in cands:
+        c.selected = c.idx in (5, 7)
+    job.candidates, job.approved = cands, True
+    backend.fake.research_queries.clear()
+    await backend.produce(job, "B", tmp_path, noop)
+    assert backend.fake.research_queries == []  # no second research run
+    assert len(backend.fake.imported) == 2

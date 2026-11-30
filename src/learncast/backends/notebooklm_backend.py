@@ -13,7 +13,8 @@ from ..briefs import companion_prompt, resolve_format, resolve_length
 from ..config import Settings
 from ..models import AudioFormat as LcFormat
 from ..models import AudioLength as LcLength
-from ..models import Job
+from ..models import Candidate, Job
+from ..quality import enrich_channels, rank, steer_query
 from .base import (
     BackendError,
     EpisodeResult,
@@ -208,6 +209,80 @@ class NotebookLMBackend:
             source_titles=[t for t in titles if t],
         )
 
+    # --- research + source quality ------------------------------------------------------
+    async def _research(self, client, nb_id: str, job: Job, progress: ProgressFn) -> list[Candidate]:
+        r = job.spec.sources.research
+        mode = r.mode if r.source == "web" else "fast"
+        query = steer_query(r.query, r.quality, job.spec.language) if r.source == "web" else r.query
+        await _emit(progress, f"research ({r.source}, {mode}, {r.quality}): {r.query}")
+        started = await client.research.start(nb_id, query, source=r.source, mode=mode)
+        task = await client.research.wait_for_completion(
+            nb_id, started.task_id, timeout=1800 if mode == "deep" else 600
+        )
+        cands = [
+            Candidate(
+                idx=i,
+                title=(getattr(s, "title", "") or getattr(s, "url", "") or "untitled")[:200],
+                url=getattr(s, "url", None),
+                result_type=int(getattr(s, "result_type", 1) or 1),
+                research_task_id=getattr(s, "research_task_id", None) or task.task_id,
+                report_markdown=(getattr(s, "report_markdown", None) or None)
+                if int(getattr(s, "result_type", 1) or 1) == 5
+                else None,
+            )
+            for i, s in enumerate(task.sources, 1)
+        ]
+        if not cands:
+            hint = getattr(task, "hint", "") or ""
+            raise PermanentError(f"research found nothing. {hint}".strip())
+        await enrich_channels(cands)
+        return rank(cands, r.quality, self.settings.sources, r.max_sources)
+
+    async def find_candidates(self, job: Job, progress: ProgressFn) -> tuple[str, list[Candidate]]:
+        """Preview phase: create the notebook, run research, return ranked candidates (no import)."""
+        try:
+            async with self._client() as client:
+                await self._check_account(client)
+                nb_id = job.notebook_id or (
+                    await client.notebooks.create(self.nlm.notebook_title_prefix + job.spec.title)
+                ).id
+                job.notebook_id = nb_id
+                return nb_id, await self._research(client, nb_id, job, progress)
+        except (NeedsAuth, QuotaExceeded, PermanentError, BackendError):
+            raise
+        except Exception as exc:
+            raise self._map_error(exc) from exc
+
+    async def _import_candidates(self, client, nb_id: str, cands: list[Candidate]) -> list[str]:
+        web = [c for c in cands if c.result_type != 5 and c.url]
+        report = [c for c in cands if c.result_type == 5]
+        ids: list[str] = []
+        by_task: dict[str, list[dict]] = {}
+        for c in web:
+            by_task.setdefault(c.research_task_id or "", []).append(
+                {"url": c.url, "title": c.title, "result_type": c.result_type, "research_task_id": c.research_task_id}
+            )
+        for c in report:
+            md = c.report_markdown or ""
+            if md:
+                by_task.setdefault(c.research_task_id or "", []).append(
+                    {"title": c.title, "report_markdown": md, "result_type": 5, "research_task_id": c.research_task_id}
+                )
+        for task_id, items in by_task.items():
+            try:
+                imported = await client.research.import_sources(nb_id, task_id, items)
+                ids += [i["id"] for i in imported if i.get("id")]
+            except Exception as exc:
+                # e.g. an approved preview whose research task expired: add the URLs directly
+                log.warning("research import failed (%s); adding URLs directly", exc)
+                for it in items:
+                    if it.get("url"):
+                        try:
+                            ids.append((await client.sources.add_url(nb_id, it["url"])).id)
+                        except Exception as exc2:
+                            log.warning("add_url %s failed: %s", it["url"], exc2)
+        return ids
+
     async def _filter_sources(self, client, nb_id: str, needles: list[str]) -> list[str] | None:
         if not needles:
             return None
@@ -236,23 +311,14 @@ class NotebookLMBackend:
             except Exception as exc:
                 failures.append(f"text {t.title}: {exc}")
         if src.research:
-            r = src.research
-            mode = r.mode if r.source == "web" else "fast"
-            await _emit(progress, f"research ({r.source}, {mode}): {r.query}")
             try:
-                started = await client.research.start(nb_id, r.query, source=r.source, mode=mode)
-                task = await client.research.wait_for_completion(
-                    nb_id, started.task_id, timeout=1800 if mode == "deep" else 600
-                )
-                found = list(task.sources)
-                # Deep research yields a report entry (result_type 5) plus web sources.
-                picked = [s for s in found if getattr(s, "result_type", 1) == 5]
-                picked += [s for s in found if getattr(s, "result_type", 1) != 5][: r.max_sources]
-                if picked:
-                    imported = await client.research.import_sources(nb_id, task.task_id, picked)
-                    ids += [i["id"] for i in imported if i.get("id")]
+                cands = [c for c in job.candidates if c.selected] if job.approved else None
+                if cands is None:
+                    cands = [c for c in await self._research(client, nb_id, job, progress) if c.selected]
+                if cands:
+                    ids += await self._import_candidates(client, nb_id, cands)
                 else:
-                    failures.append(f"research found nothing: {getattr(task, 'hint', '') or ''}")
+                    failures.append("research found no usable sources")
             except Exception as exc:
                 failures.append(f"research: {exc}")
         if failures:

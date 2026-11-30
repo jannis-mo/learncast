@@ -103,3 +103,63 @@ async def test_priority_requests_before_reviews(service):
     service.store.add(spec(title="review"), priority=PRIORITY_REVIEW)
     service.create_episode(spec(title="request"))
     assert (await service.run_once()).spec.title == "request"
+
+
+async def test_preview_flow(service, notifier):
+    from learncast.models import EpisodeSpec
+
+    sent = []
+
+    async def message(text):
+        sent.append(text)
+
+    notifier.message = message
+    job = service.create_episode(EpisodeSpec.model_validate(
+        {"title": "Leitzins", "preview_sources": True, "sources": {"research": {"query": "Leitzins", "max_sources": 2}}}
+    ))
+    assert job.spec.sources.research.quality == "balanced"
+    await service.run_once()
+    j = service.store.get(job.id)
+    assert j.state == JobState.awaiting_approval and sent and "Leitzins" in sent[0]
+    assert service.quota()["used_last_24h"] == 0  # preview does not use audio quota
+    assert [p.id for p in service.pending_previews()] == [job.id]
+    import pytest
+    with pytest.raises(ValueError):
+        service.approve(job.id, [99])
+    service.approve(job.id, [1, 3])
+    j = service.store.get(job.id)
+    assert j.approved and [c.idx for c in j.candidates if c.selected] == [1, 3]
+    done = await service.run_once()
+    assert done.state == JobState.done
+
+
+async def test_preview_auto_approve(service):
+    from learncast.models import EpisodeSpec
+
+    job = service.create_episode(EpisodeSpec.model_validate(
+        {"title": "X", "preview_sources": True, "sources": {"research": {"query": "abc"}}}
+    ))
+    await service.run_once()
+    j = service.store.get(job.id)
+    j.updated_at = utcnow() - dt.timedelta(hours=25)
+    service.store._write(j, insert=False)
+    await service._auto_approve()
+    assert service.store.get(job.id).state == JobState.queued
+
+
+async def test_existing_v010_database_is_migrated(tmp_path):
+    import sqlite3
+
+    from learncast.store import Store
+
+    db = tmp_path / "old.sqlite3"
+    con = sqlite3.connect(db)
+    con.executescript("""CREATE TABLE jobs (id TEXT PRIMARY KEY, spec TEXT NOT NULL, state TEXT NOT NULL,
+        priority INTEGER NOT NULL, not_before TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+        started_at TEXT, finished_at TEXT, attempts INTEGER NOT NULL DEFAULT 0, error TEXT, parent_id TEXT,
+        notebook_id TEXT, artifact_id TEXT, audio_file TEXT, audio_mime TEXT, audio_bytes INTEGER,
+        companion_text TEXT, source_titles TEXT NOT NULL DEFAULT '[]', series TEXT);""")
+    con.close()
+    store = Store(db)
+    job = store.add(spec())
+    assert store.get(job.id).candidates == []

@@ -43,6 +43,18 @@ class Reviews(BaseModel):
     exam_drill_days_before: int = 2
 
 
+class SourcePolicy(BaseModel):
+    """User extensions to the built-in quality lists (learncast.quality)."""
+
+    preferred_domains: list[str] = Field(default_factory=list, description="Treated like academic sources")
+    blocked_domains: list[str] = Field(default_factory=list)
+    trusted_youtube_channels: list[str] = Field(default_factory=list)
+    default_quality: str = "balanced"
+    preview_auto_approve_hours: int = Field(
+        default=24, ge=0, description="Continue with the default selection after N hours (0 = wait forever)"
+    )
+
+
 class NotifySettings(BaseModel):
     kind: Literal["telegram", "ntfy", "log"] = "log"
     max_upload_mb: int = 48
@@ -66,6 +78,7 @@ class Settings(BaseModel):
     defaults: Defaults = Field(default_factory=Defaults)
     reviews: Reviews = Field(default_factory=Reviews)
     courses: dict[str, Course] = Field(default_factory=dict)
+    sources: SourcePolicy = Field(default_factory=SourcePolicy)
     notify: NotifySettings = Field(default_factory=NotifySettings)
     mcp: McpSettings = Field(default_factory=McpSettings)
 

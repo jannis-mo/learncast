@@ -8,9 +8,13 @@ from learncast.store import Store
 
 
 class RecordingNotifier(LogNotifier):
+    async def message(self, text: str) -> None:
+        self.messages.append(text)
+
     def __init__(self):
         self.ready: list[str] = []
         self.alerts: list[str] = []
+        self.messages: list[str] = []
 
     async def episode_ready(self, title, audio, mime, text, link) -> None:
         self.ready.append(title)

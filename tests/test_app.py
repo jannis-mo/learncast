@@ -69,7 +69,8 @@ async def test_mcp_tools_end_to_end(settings):
             async with ClientSession(read, write) as session:
                 await session.initialize()
                 names = {t.name for t in (await session.list_tools()).tools}
-                assert {"get_guide", "create_episode", "quota_status", "health", "preview_brief"} <= names
+                assert {"get_guide", "create_episode", "quota_status", "health", "preview_brief",
+                        "list_source_previews", "approve_sources"} <= names
                 res = await session.call_tool(
                     "create_episode",
                     {"title": "Geldpolitik", "research_query": "Geldpolitik Transmission", "series": "makro"},

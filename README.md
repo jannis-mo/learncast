@@ -8,7 +8,9 @@ basics"). Your agent (Hermes, Claude, Codex, … *your* LLM) plans the episode a
 learncast's MCP tools. learncast:
 
 1. collects sources by reference: NotebookLM web research, your course notebooks
-   (synced from Google Drive), links;
+   (synced from Google Drive), links. Research results are **ranked by source quality**
+   (`academic` / `balanced` / `popular`, content farms dropped), with an optional
+   **source preview** you approve in chat;
 2. has NotebookLM generate an Audio Overview steered by a **learning-design brief**
    (retrieval prompts, signaling, segmenting, audio-only rules, self-test);
 3. publishes it to your **private podcast feed** and sends it (plus a study card) to Telegram;
@@ -39,7 +41,7 @@ LEARNCAST_API_TOKEN=… LEARNCAST_FEED_TOKEN=… learncast serve          # MCP 
 | Audio | `/media/<token>/<file>` | secret URL |
 
 MCP tools: `get_guide`, `preview_brief`, `create_episode`, `list_episodes`, `get_episode`,
-`cancel_episode`, `retry_episode`, `quota_status`, `health`.
+`cancel_episode`, `retry_episode`, `list_source_previews`, `approve_sources`, `quota_status`, `health`.
 Agent instructions: [integrations/hermes/SKILL.md](integrations/hermes/SKILL.md).
 
 ## Design docs

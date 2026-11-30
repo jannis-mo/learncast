@@ -9,7 +9,7 @@ import threading
 import uuid
 from pathlib import Path
 
-from .models import EpisodeSpec, Job, JobState
+from .models import Candidate, EpisodeSpec, Job, JobState
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -32,7 +32,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     audio_bytes INTEGER,
     companion_text TEXT,
     source_titles TEXT NOT NULL DEFAULT '[]',
-    series TEXT
+    series TEXT,
+    candidates TEXT NOT NULL DEFAULT '[]',
+    approved INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS jobs_due ON jobs(state, not_before);
 CREATE INDEX IF NOT EXISTS jobs_series ON jobs(series);
@@ -49,8 +51,14 @@ CREATE TABLE IF NOT EXISTS kv (
 _COLUMNS = [
     "id", "spec", "state", "priority", "not_before", "created_at", "updated_at", "started_at",
     "finished_at", "attempts", "error", "parent_id", "notebook_id", "artifact_id", "audio_file",
-    "audio_mime", "audio_bytes", "companion_text", "source_titles", "series",
+    "audio_mime", "audio_bytes", "companion_text", "source_titles", "series", "candidates", "approved",
 ]
+
+# Columns added after v0.1.0; created on startup for existing databases.
+_MIGRATIONS = {
+    "candidates": "ALTER TABLE jobs ADD COLUMN candidates TEXT NOT NULL DEFAULT '[]'",
+    "approved": "ALTER TABLE jobs ADD COLUMN approved INTEGER NOT NULL DEFAULT 0",
+}
 
 
 def utcnow() -> dt.datetime:
@@ -72,6 +80,10 @@ class Store:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
+        existing = {r["name"] for r in self._conn.execute("PRAGMA table_info(jobs)")}
+        for col, ddl in _MIGRATIONS.items():
+            if col not in existing:
+                self._conn.execute(ddl)
         self._lock = threading.Lock()
 
     def close(self) -> None:
@@ -126,6 +138,8 @@ class Store:
             "companion_text": job.companion_text,
             "source_titles": json.dumps(job.source_titles),
             "series": job.spec.series,
+            "candidates": json.dumps([c.model_dump() for c in job.candidates]),
+            "approved": int(job.approved),
         }
         with self._lock:
             if insert:
@@ -158,6 +172,8 @@ class Store:
             audio_bytes=row["audio_bytes"],
             companion_text=row["companion_text"],
             source_titles=json.loads(row["source_titles"] or "[]"),
+            candidates=[Candidate.model_validate(c) for c in json.loads(row["candidates"] or "[]")],
+            approved=bool(row["approved"]),
         )
 
     def get(self, job_id: str) -> Job | None:
@@ -187,6 +203,15 @@ class Store:
             (JobState.queued.value, _ts(now)),
         ).fetchone()
         return self._row_to_job(row) if row else None
+
+    def due_jobs(self, now: dt.datetime | None = None, limit: int = 50) -> list[Job]:
+        now = now or utcnow()
+        rows = self._conn.execute(
+            "SELECT * FROM jobs WHERE state = ? AND not_before <= ? "
+            "ORDER BY priority DESC, not_before ASC, created_at ASC LIMIT ?",
+            (JobState.queued.value, _ts(now), limit),
+        ).fetchall()
+        return [self._row_to_job(r) for r in rows]
 
     def reset_running(self) -> int:
         """After a crash/restart, put interrupted jobs back in the queue."""

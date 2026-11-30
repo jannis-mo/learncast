@@ -20,11 +20,25 @@ quizzed, prepares for an exam, or shares links they want to "listen to later".
    - `goal` ("after this the listener can …"), 3-6 `key_terms`, 2-5 `must_cover` in order
    - sources: `course` + `course_filter` for uni material; `urls` for shared links;
      otherwise `research_query` (fast; deep only if the user wants depth)
+   - `source_quality` for research: `academic` for uni/exam topics and when the user wants
+     scientific or official sources; `popular` when they want explainers/videos/YouTube or a
+     light introduction; otherwise leave it out (balanced). Content farms are always dropped.
+   - `preview_sources: true` only when the user wants to see/approve sources first
+     ("zeig mir die Quellen vorher", "ich will die Quellen prüfen").
    - `series` for anything that is part of a course or a longer topic (enables spaced recall)
    - `exam_date` (YYYY-MM-DD) if an exam is mentioned
 4. Reply in one or two short sentences: what was queued, roughly when it arrives
    (generation takes ~5-20 minutes; check `quota` in the result), and that recall
    episodes will follow automatically for a series.
+
+## Source previews
+learncast posts the found sources as a numbered list in this chat (✅ = selected). When the
+user answers ("Quellen OK", "ohne 3 und 5", "nimm auch 9", "plus diesen Link …"):
+1. Call `list_source_previews` to get the waiting job and its candidates.
+2. Compute the final list of numbers (default selection ± the user's changes).
+3. Call `approve_sources(job_id, selected=[…], extra_urls=[…])` and confirm in one sentence.
+If several previews wait, ask which one (by title). Without an answer, learncast continues
+with the default selection after 24 hours.
 
 ## Rules
 - Don't write `brief` yourself unless the user has special wishes; the built-in template

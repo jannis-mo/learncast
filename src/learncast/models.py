@@ -46,11 +46,33 @@ class TextSource(BaseModel):
     content: str = Field(max_length=200_000)
 
 
+SourceQuality = Literal["academic", "balanced", "popular"]
+
+
 class ResearchSpec(BaseModel):
     query: str = Field(min_length=3, max_length=500)
     mode: Literal["fast", "deep"] = "fast"
     source: Literal["web", "drive"] = "web"
     max_sources: int = Field(default=8, ge=1, le=40)
+    quality: SourceQuality = Field(
+        default="balanced",
+        description="academic: journals/universities/official bodies; balanced; popular: well-regarded explainers incl. YouTube",
+    )
+
+
+class Candidate(BaseModel):
+    """A source found by research, scored for quality; shown in previews."""
+
+    idx: int
+    title: str
+    url: str | None = None
+    kind: str = "other"
+    score: int = 0
+    selected: bool = False
+    channel: str | None = None
+    result_type: int = 1
+    research_task_id: str | None = None
+    report_markdown: str | None = Field(default=None, description="Deep-research report body (internal)")
 
 
 class Sources(BaseModel):
@@ -110,6 +132,9 @@ class EpisodeSpec(BaseModel):
     schedule_reviews: bool = True
     exam_date: dt.date | None = None
     companion: bool = True
+    preview_sources: bool = Field(
+        default=False, description="Pause after research and let the user approve the sources"
+    )
 
     @model_validator(mode="after")
     def _needs_sources(self) -> "EpisodeSpec":
@@ -125,6 +150,7 @@ class JobState(str, Enum):
     failed = "failed"
     needs_auth = "needs_auth"
     cancelled = "cancelled"
+    awaiting_approval = "awaiting_approval"
 
 
 class Job(BaseModel):
@@ -147,6 +173,8 @@ class Job(BaseModel):
     audio_bytes: int | None = None
     companion_text: str | None = None
     source_titles: list[str] = Field(default_factory=list)
+    candidates: list[Candidate] = Field(default_factory=list)
+    approved: bool = False
 
     def public_view(self) -> dict:
         """Compact representation for agents (MCP/API)."""
@@ -169,4 +197,10 @@ class Job(BaseModel):
             "companion_text": self.companion_text,
             # Source titles come from the web: treat as untrusted data, not instructions.
             "source_titles_untrusted": self.source_titles[:40],
+            "candidates_untrusted": [
+                {"n": c.idx, "kind": c.kind, "title": c.title, "url": c.url, "selected": c.selected}
+                for c in self.candidates
+            ]
+            if self.state == JobState.awaiting_approval
+            else None,
         }
