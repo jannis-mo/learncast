@@ -104,8 +104,47 @@ Rules that keep this clean:
   Caddy proxies). Feed URL contains an unguessable token; optional basic auth.
 - Volumes: `data/` (SQLite, MP3s, notebook state), `secrets/` (NotebookLM auth file),
   backed up by the existing backup job (MP3s can be excluded; they're regenerable-ish).
-- Telegram: notifications go out through Hermes (it already owns the bot), or via a
-  dedicated learncast bot token if Hermes can't push files — decide in Phase 2.
+- Telegram: notifications and MP3s go out **through Hermes** (it already owns the bot); see below.
+
+### Telegram delivery via Hermes (researched from Hermes docs, Nov 2026)
+Hermes can do everything needed, so learncast needs **no bot token of its own** in the
+Hermes setup:
+- **Sending files:** the Hermes gateway turns a `MEDIA:/path/file.mp3` tag in an agent reply
+  into a native Telegram attachment (audio: mp3, m4a, ogg, …). The path must be readable
+  **by the gateway process**, i.e. inside the Hermes container.
+  ([telegram.md](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/messaging/telegram.md))
+- **Proactive messages:** Hermes has a **webhook adapter** (`platforms.webhook`, default port
+  8644, HMAC-signed POSTs). A route can run an agent turn with a prompt template and
+  `deliver: telegram` (defaults to the home channel set with `/sethome`), or skip the agent
+  with `deliver_only: true` (zero LLM cost, plain text). Routes can scope `toolsets` and set
+  `mirror_to_session: true` so that a reply ("make a follow-up on X") has context.
+  ([webhooks.md](https://github.com/NousResearch/hermes-agent/blob/main/website/docs/user-guide/messaging/webhooks.md))
+- **MCP over HTTP** is supported (`url` + `headers` with `${VAR}` secrets), same pattern as
+  the existing livesync-mcp service.
+
+Flow:
+```
+learncast job done
+  └─► POST http://hermes:8644/webhooks/learncast-done   (HMAC, internal network only)
+        payload: {title, type, series, key_points, quiz, audio_path:"/learncast-out/<id>.mp3", feed_url}
+  └─► Hermes route (agent mode, toolsets: [] / minimal, mirror_to_session: true)
+        prompt template → Hermes replies with companion text + "MEDIA:/learncast-out/<id>.mp3"
+  └─► Telegram: audio file + key points + self-test questions
+```
+Requirements on the Hermes side (a VPS change → needs approval later):
+1. Enable the webhook adapter and add a route + secret in Hermes `data/config.yaml` / `.env`.
+   Port stays internal (not published, not routed by Caddy).
+2. Mount learncast's output directory **read-only** into the Hermes container
+   (e.g. `/opt/second-brain/learncast/data/out:/learncast-out:ro`). That's a narrow data mount,
+   not host or docker-socket access.
+3. Register learncast as an HTTP MCP server for Hermes.
+
+Open details to test: whether `deliver_only` routes also convert `MEDIA:` tags (would save
+the LLM turn); Telegram's bot upload ceiling (50 MB on the public Bot API is ~50 min at
+128 kbit/s; fine for 12–25 min segments; the feed stays the main player anyway).
+
+Open-source users without Hermes: learncast's **built-in notifier** (own bot token via
+`sendAudio`, or ntfy) does the same job. The notifier is an interface: `hermes-webhook | telegram | ntfy | none`.
 
 ## Google: separate bot account + Drive
 

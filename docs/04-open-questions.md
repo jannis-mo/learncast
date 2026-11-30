@@ -9,15 +9,34 @@
   the user's own agent (docs/02).
 - **Learning design** is evidence-based and series-oriented (docs/05).
 
+- **Telegram delivery:** through Hermes' webhook adapter + `MEDIA:` attachments (docs/02).
+
+## Account choice: main account vs. separate account
+The VPS will store a NotebookLM web session (cookies, or a long-lived "master token").
+Either one is effectively a **key to the whole Google account** (Drive, Photos, Gmail,
+"Sign in with Google" logins), not just NotebookLM.
+
+| Risk | Main account | Separate account |
+|---|---|---|
+| VPS compromise (Hermes is internet-facing and reads untrusted content) | Attacker can take over your main Google identity | Attacker gets NotebookLM + read-only uni folders |
+| Google flags automated, unofficial use / suspicious datacenter sign-in | Lockout or suspension hits your main account | Only the bot account is affected |
+| Setup friction | None; Drive and AI Plus are already there | Share folders; AI Plus via family sharing (verify NotebookLM is a shareable benefit) or start on free tier |
+
+Verdict: **not "highly insecure", but the biggest avoidable risk in the design.** Preferred:
+separate account + AI Plus family sharing. If the main account is used anyway, minimum
+mitigations: browser-cookie auth (revocable sessions) instead of the master token; the
+credential lives only in the learncast container (never Hermes); file readable only by
+the container user; strong 2FA (passkey) on the account; a REVOKE runbook ("sign out of all
+sessions" in Google Account security); watch Google security alerts.
+
 ## Still open
-1. **AI Plus on which account?** The subscription is per account. Either move/buy it on
-   the bot account, or drive NotebookLM with the main account (then the stored credential is
-   a full-account key on the VPS). Check whether AI Plus family sharing covers the bot account.
-2. **Do shared Drive files work for the bot account in NotebookLM?** Test in Phase 0
-   (by file ID via `notebooklm-py`; fallback: shortcuts in the bot's My Drive).
+1. **Account:** main (with mitigations) vs. separate + family sharing. Check in Google One
+   whether NotebookLM higher limits are a shareable AI Plus benefit.
+2. **Do shared Drive files work for a separate account in NotebookLM?** Test in Phase 0
+   (by file ID via `notebooklm-py`; fallback: shortcuts in its My Drive). Moot with the main account.
 3. **Persistent per-course notebooks vs. a notebook per episode.**
-4. **Telegram delivery:** can Hermes push an MP3 + companion message on a job-done
-   webhook, or does learncast need its own bot token for notifications?
+4. **Hermes config check (read-only):** is the webhook adapter already enabled? Is a home
+   channel set? `data/config.yaml` lives only on the VPS, not in second-brain-infra.
 5. **Name** ("learncast" is a placeholder; avoid "NotebookLM" in the name), **licence**
    (MIT vs Apache-2.0), when to go public.
 6. Exact AI Plus quota (fixed daily count vs compute budget).
