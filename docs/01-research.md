@@ -66,7 +66,7 @@ sources at all. The external LLM's real value is:
 
 So the LLM is a **planner and editor**, NotebookLM is the **researcher and producer**.
 
-## 3. Free LLM options ("bring your own LLM")
+## 3. Free LLM options (superseded: learncast is now LLM-free, see 02)
 
 | Option | Free? | Status / caveat |
 |---|---|---|

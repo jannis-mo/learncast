@@ -1,49 +1,53 @@
 # 03 — Steering the podcast: the episode brief
 
 NotebookLM's hosts follow a free-text instruction (UI: "Customize"; API: `episodeFocus` /
-`instructions`). That instruction is our main quality lever. The LLM's job in the Plan
-stage is to fill this template, **written in the target language** (writing the brief in
-German noticeably helps a German episode stay German and use correct terminology).
+`instructions`). It's our main quality lever. learncast serves this template via MCP;
+the user's agent fills it **in the target language** (a German brief helps a German episode
+stay German and use correct terminology). Learning rules R1–R11 come from
+[05-learning-design.md](05-learning-design.md).
 
-## Template (draft)
+## Base template (Core episode)
 
 ```
-AUDIENCE: {who is listening, prior knowledge, what they find hard}
-GOAL: {what the listener should be able to do/explain afterwards}
-CONTEXT: listened to while running — audio only; never refer to figures, slides,
-  page numbers or "as you can see". Spell out formulas in words and give intuition first.
+AUDIENCE: {who, prior knowledge, what they find hard}
+GOAL: After this episode the listener can {explain / apply / compare} {…}.
+SETTING: Audio only, often while running. Never refer to figures, slides or page numbers.
+  Say formulas in words and give the intuition first.
 
-MUST COVER (in this order if possible):
-1. ...
-2. ...
+OPENING (first 2 minutes):
+- {series: Ask the listener to recall {last episode's key points}; pause; then briefly answer.}
+- Why this matters (one sentence), then a roadmap: "Today, three ideas: …".
+- Define these key terms simply: {3–6 terms}.
 
-STRUCTURE:
-- Open with a 30-second "why this matters" hook and a roadmap.
-- One concrete example per core concept; for exam topics, a typical exam-style question.
-- Explicitly name common misconceptions and correct them.
-- Recap the key points every ~8 minutes and at the end as a short checklist.
-- {exam_prep: end with 3 self-test questions, pause, then answers}
+BODY — cover in this order:
+1. {concept} — one concrete example, one "why does this work?", one common misconception.
+2. …
+After each section: a 2-sentence recap.
+Two or three times, pose a question to the listener ("Try to answer this before we go on"),
+leave a short gap with a hint, then answer it.
 
-STYLE: {conversational but precise | debate both sides | critical review}
-LANGUAGE: {Deutsch (Schweiz/Standard), use the course's terminology: ...}
-AVOID: filler, generic praise of the sources, off-topic tangents, {user-specified}
-SERIES: {previous episode covered X; don't repeat, build on it}
+CLOSING:
+- Recap as a short checklist of the key ideas.
+- Three self-test questions. Give the answers after a pause.
+
+STYLE: Conversational but precise. No filler, no generic praise of the sources.
+LANGUAGE: {Deutsch | English | …}; use the course terminology: {terms}.
+AVOID: {user-specified}
 ```
 
-## Goal presets
+## Type-specific deltas
+| Type | Change to base |
+|---|---|
+| Primer | Short. Only OPENING + key terms + "the big question this topic answers". |
+| Recall | Mostly questions. "Quiz the listener on {topics}; for each: ask, pause, answer, one-line why." Mix topics (interleave). Little new content. |
+| Exam drill | "Work through exam-style questions on {topics}; highlight typical mistakes; compare and contrast {A vs B}." |
+| Critique / Debate | Use NotebookLM's critique/debate format; "steel-man both sides, say where evidence is weak". |
+| Explainer | Base template, a single self-test question, more story. |
 
-| Goal | Format | Length | Brief emphasis |
-|---|---|---|---|
-| exam_prep | deep-dive | long | definitions, mechanisms, misconceptions, self-test |
-| overview | brief / deep-dive | short–default | big picture, why it matters, where to go next |
-| deep_dive | deep-dive | long | nuance, evidence, open questions |
-| news | brief | short | what happened, why, what to watch |
-| debate | debate | default | strongest form of each side, where evidence is weak |
-
-## Things to validate empirically
-- How much of a long brief NotebookLM actually honours (instruction length limit?).
-- Whether "self-test questions with pause" works in audio.
-- Language drift with English sources + German output.
-- Length control: does `long` + many sources give 25–40 min? Running-length matching
-  ("I run 45 min") may need two episodes.
-Plan: build a small eval set (5 topics × 2 languages) and A/B brief variants by listening.
+## Open questions to test empirically
+- Maximum instruction length NotebookLM honours; which parts get dropped first.
+- Whether it really leaves a gap after "try to answer"; the hint phrasing is our workaround.
+- Length control per type (Recall should be ≤ 8 min).
+- Language drift with English sources and German output.
+Plan: a small eval set (5 topics × 2 languages × 2 brief variants), judged by listening and
+a 5-question recall test the next day.

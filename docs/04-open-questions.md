@@ -1,37 +1,48 @@
-# 04 — Open questions & roadmap
+# 04 — Decisions, open questions & roadmap
 
-## Decisions for Jannis
-1. **Name** — "learncast" is a placeholder (avoid "NotebookLM" in the name: trademark).
-2. **Which Google account drives NotebookLM?** Main account (direct Drive access, but the
-   unattended credential is a full-account key) vs. a dedicated account with uni folders
-   shared to it (safer; recommended).
-3. **Free or Google AI Pro?** Free = 3 audio overviews/day. Check student offers.
-4. **Where does it run for you?** Second-brain VPS (separate container, *not* inside Hermes),
-   home PC, or GitHub Actions. VPS fits best (always on, serves the feed) but is a new
-   service → needs a proper proposal per the infra rules.
-5. **Primary phone inbox:** Telegram bot vs. share-sheet webhook vs. PWA.
-6. **Default LLM adapter for you:** `codex exec` (ChatGPT plan) is the natural fit since
-   Codex CLI is already your daily tool.
-7. **Licence** for the open-source repo (MIT/Apache-2.0) and when to make it public.
-8. Default language(s): German, English, both per topic?
+## Decided (Nov 30, 2026)
+- **Google:** separate bot account for NotebookLM; Google AI Plus.
+- **Host (personal):** Jannis' second-brain VPS. **Host (others):** self-deploy from the
+  public repo; the public project never runs on Jannis' VPS.
+- **Front-end:** Telegram, preferably through the existing Hermes bot.
+- **No API keys in the project.** learncast is an MCP tool server; intelligence comes from
+  the user's own agent (docs/02).
+- **Learning design** is evidence-based and series-oriented (docs/05).
 
-## Risks (honest list)
-- The whole free path rests on an **unofficial** NotebookLM client. It can break, and
-  automated use of a consumer account may violate Google's ToS → README must say this
-  clearly; design must keep the manual fallback.
-- Storing a Google master token on a server = full-account credential on a server.
-- Quotas change silently (Google changed consumer tiers in May 2026).
+## Still open
+1. **AI Plus on which account?** The subscription is per account. Either move/buy it on
+   the bot account, or drive NotebookLM with the main account (then the stored credential is
+   a full-account key on the VPS). Check whether AI Plus family sharing covers the bot account.
+2. **Do shared Drive files work for the bot account in NotebookLM?** Test in Phase 0
+   (by file ID via `notebooklm-py`; fallback: shortcuts in the bot's My Drive).
+3. **Persistent per-course notebooks vs. a notebook per episode.**
+4. **Telegram delivery:** can Hermes push an MP3 + companion message on a job-done
+   webhook, or does learncast need its own bot token for notifications?
+5. **Name** ("learncast" is a placeholder; avoid "NotebookLM" in the name), **licence**
+   (MIT vs Apache-2.0), when to go public.
+6. Exact AI Plus quota (fixed daily count vs compute budget).
 
-## Phased roadmap
-- **Phase 0 — spike (1 evening):** local `notebooklm-py`: create notebook, add 3 URLs + 1
-  Drive doc, generate German deep-dive with a hand-written brief, download MP3. Validates
-  the core bet.
-- **Phase 1 — CLI MVP:** `learncast make "topic" --lang de --goal exam_prep`; agent-CLI LLM
-  adapter (codex), NotebookLM research, brief template, MP3 + local RSS file.
-- **Phase 2 — background service:** Docker image, SQLite queue with quota awareness,
-  RSS served over HTTPS, ntfy/Telegram notification, `courses.yaml` for Drive.
-- **Phase 3 — phone inbox:** Telegram bot (text, voice, shared links).
-- **Phase 4 — open-source polish:** docs, setup wizard, more LLM adapters, enterprise-API
-  backend, contract tests.
-- **Phase 5 — personal:** second-brain adapter, Hermes front-end, series/continuity,
-  quizzes/flashcards alongside episodes.
+## Risks
+- The free path depends on the **unofficial** `notebooklm-py`. It can break, and automated
+  use of a consumer account may conflict with Google's ToS. A separate account limits the
+  blast radius; the README must state this plainly.
+- The NotebookLM credential on the VPS is a full credential for the bot account → keep the bot
+  account empty except for NotebookLM + shared folders.
+- Quotas change silently.
+
+## Roadmap
+- **Phase 0 — spike (local, 1 evening):** bot account logs into `notebooklm-py`; one notebook
+  with 3 URLs + 1 *shared* Drive file; German Core episode from the docs/03 template; Recall
+  episode; download MP3. Answers open questions 2, 6 and the prompt questions in docs/03.
+- **Phase 1 — core + CLI:** EpisodeSpec, NotebookLM backend, presets/templates, SQLite queue
+  with quota awareness, RSS feed writer. `learncast make spec.yaml`.
+- **Phase 2 — MCP server + Docker image:** MCP/HTTP API, GHCR image via CI,
+  `compose.example.yaml`. **Personal:** proposal for the VPS service in `second-brain-infra`
+  (compose, Caddy route, Hermes MCP wiring, backup), applied after approval.
+- **Phase 3 — learning loop:** series planner with spaced Recall/Exam drills, companion
+  messages (key points, quiz), feedback buttons.
+- **Phase 4 — open-source polish:** built-in Telegram bot (standalone mode, no LLM needed;
+  optional agent-CLI planner), setup docs, test-account contract tests, optional
+  enterprise-API backend.
+- **Phase 5 — second brain:** generic Markdown-vault source adapter; personally wired to the
+  vault (read-only first; any write-back follows the vault's AI-layer rules).

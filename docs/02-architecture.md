@@ -1,119 +1,136 @@
-# 02 — Architecture brainstorm
+# 02 — Architecture
 
-## Pipeline
+## Key decision: learncast is a *tool*, not an agent
+
+Earlier drafts put an LLM inside learncast. Better: **learncast does the deterministic
+work (NotebookLM, sources, queue, feed, schedule) and exposes it as an MCP server.
+The intelligence (planning, writing the brief, curating sources) comes from whatever
+agent the user already runs.**
+
+Why:
+- **No API keys in the project, ever.** learncast never talks to an LLM provider itself.
+- Jannis already has **Hermes on Telegram, signed in with ChatGPT**, and Hermes supports
+  MCP tool servers ([Hermes docs](https://hermes-agent.nousresearch.com/docs/llms.txt)).
+  Hermes becomes the conversational front-end and planner with nothing new to log into.
+- Open-source users can plug in any MCP-capable agent (Hermes, Claude Desktop/Code,
+  Codex, Gemini CLI, …) — "bring your own agent" instead of "bring your own key".
+- For users without an agent, learncast ships a small **built-in Telegram bot** (standalone
+  mode) that works *without an LLM* (form-style commands + presets). It can *optionally*
+  call a first-party agent CLI they've logged into themselves (`codex exec`, `claude -p`,
+  …) for smarter planning. Still no keys in the project.
 
 ```
- request ──► 1 PLAN ──► 2 GATHER ──► 3 CURATE ──► 4 PRODUCE ──► 5 DELIVER
- (phone,      (LLM)      (NotebookLM   (LLM)        (NotebookLM    (RSS feed,
-  CLI,                    research,                  Audio          notify,
-  schedule)               Drive, URLs,               Overview)      archive)
-                          vault)
+             ┌──────────── your agent (Hermes / Claude / Codex …) ───────────┐
+ Telegram ──►│ understands request, asks 1 question, writes EpisodeSpec+brief │
+             └───────────────────────────┬────────────────────────────────────┘
+                                         │ MCP (HTTP, internal network)
+                    ┌────────────────────▼─────────────────────┐
+                    │              learncast server            │
+                    │  MCP tools · job queue · scheduler        │
+                    │  NotebookLM backend · sources · feed      │
+                    └───┬──────────────┬───────────────┬────────┘
+                        │              │               │
+                 NotebookLM      Google Drive     RSS feed + MP3s ──► podcast app
+              (bot account)    (shared folders)   Telegram notify ──► you
 ```
 
-1. **Plan** (LLM): request → structured `EpisodeSpec` (see below). Asks *at most one*
-   clarifying question, otherwise applies defaults. Detects language, audience level,
-   goal type (exam prep / overview / deep dive / news / debate).
-2. **Gather** — all *by reference* where possible:
-   - NotebookLM's own Fast/Deep Research for web topics (no download needed).
-   - Google Drive folders/files mapped to courses (`courses.yaml`: "Macro II" → folder IDs).
-   - Explicit URLs / YouTube links the user shares.
-   - Later: Obsidian notes (pasted as text sources) from the second brain.
-3. **Curate** (LLM): look at the imported source list (titles, URLs, snippets), drop
-   junk/SEO spam/duplicates, check coverage against the plan, optionally run one more
-   targeted research round. Stay under source limits (50 on free tier).
-4. **Produce:** generate the Audio Overview with format + length + language + the
-   **episode brief** (docs/03). Poll until done. Optionally also generate a quiz /
-   flashcards for uni topics.
-5. **Deliver:** download MP3 → write into feed → notify. Store the spec, source list and
-   brief next to the episode (reproducibility, "make a follow-up episode").
+## Pipeline (unchanged in spirit)
 
-### EpisodeSpec (the contract between stages)
+1. **Plan** (agent): request → `EpisodeSpec` + brief, using the templates and presets that
+   learncast serves via MCP (`get_brief_template`, `list_presets`, `list_courses`).
+2. **Gather** (learncast): NotebookLM Fast/Deep Research, Drive files, URLs, (later) vault notes.
+3. **Curate** (agent, optional): `list_sources` → `remove_sources` → maybe `add_research` again.
+4. **Produce** (learncast): Audio Overview with format/length/language/brief; optional quiz,
+   flashcards, mind map for the companion message.
+5. **Deliver** (learncast): MP3 → private feed, Telegram notification with companion text
+   (docs/05 R10), record spec + sources.
+6. **Schedule** (learncast): queue Recall/Exam-drill follow-ups for the series (docs/05 §4).
+
+### MCP tool surface (draft)
+| Tool | Purpose |
+|---|---|
+| `list_presets`, `get_brief_template` | Episode types + learning-design brief template (docs/03, 05) |
+| `list_courses` | Courses from config with Drive folders, language, audience |
+| `create_episode(spec)` | Queue a job; returns job id + quota/ETA |
+| `job_status(id)`, `list_jobs` | Progress, errors, notebook link |
+| `list_sources(job)`, `remove_sources`, `add_research` | Curation loop |
+| `plan_series(course, topics, exam_date)` | Creates Core + spaced Recall + Exam drill jobs |
+| `quota` | Remaining audio overviews today / next reset |
+| `health` | NotebookLM auth status ("re-login needed") |
+
+Plus a plain **HTTP API + CLI** with the same operations for scripts and non-MCP users.
+
+### EpisodeSpec
 ```yaml
-title: "Macro II – IS-LM & Phillips curve (exam prep)"
-language: de            # BCP-47, drives languageCode and the brief's language
-goal: exam_prep         # exam_prep | overview | deep_dive | news | debate
-audience: "BSc econ student, knows intro macro, weak on math intuition"
-format: deep-dive       # deep-dive | brief | critique | debate
-length: long            # short | default | long
+title: "Makro II – IS-LM (Core)"
+type: core                # primer | core | recall | exam_drill | critique | explainer
+language: de
+audience: "BSc Wirtschaft, kennt Einführung Makro, schwach bei mathematischer Intuition"
+format: deep-dive
+length: default
+series: makro-2
 sources:
-  drive: [course:macro-2/chapter-4, course:macro-2/chapter-5]
+  drive: [course:makro-2/kapitel-4]
   urls: []
-  research: { mode: fast, query: "IS-LM model intuition Phillips curve critique" }
-must_cover: [...]
-avoid: [...]
-series: macro-2          # for continuity ("last episode covered…")
+  research: { mode: fast, query: "IS-LM Modell Intuition" }
+brief: |                  # written by the agent from the template, in the target language
+  ...
 ```
-A spec can also be written by hand (YAML file, issue, form) — the LLM is optional.
 
-## Components
+## Two worlds: open-source core vs. Jannis' full deployment
 
-| Component | Responsibility | Notes |
+| | **Open-source repo (`learncast`)** | **Jannis' deployment** |
 |---|---|---|
-| `core` (Python) | EpisodeSpec, pipeline, job state machine | Python because `notebooklm-py` is Python. |
-| `llm` adapters | `agent-cli` (codex/claude/gemini), `openai-compatible` (API keys, Ollama), `none` | Small interface: `complete(prompt, schema) -> json`. |
-| `notebook` backends | `notebooklm-py` (default), `enterprise-api` (optional), `manual` (prints instructions) | Backend interface makes the unofficial dependency swappable. |
-| `sources` | Drive mapping, URL normaliser, research, (later) Obsidian | |
-| `queue` | SQLite job table; respects daily audio quota; retries with backoff | 3/day on free accounts → queue matters. |
-| `delivery` | RSS feed writer, static file serving, ntfy/Telegram notification | |
-| `inbox` | How requests arrive (see Mobile) | |
+| Lives in | this repo (public later) | `second-brain-infra` → new `learncast/` service dir (staging + audit trail), runtime on the VPS at `/opt/second-brain/learncast/` |
+| Contains | code, Dockerfile, `compose.example.yaml`, `.env.example`, `config.example.yaml`, docs, MCP server, built-in bot | `compose.yaml`, real `config.yaml` (courses, Drive folder IDs), Hermes MCP wiring, Caddy route for the feed, runbook. **Secrets only on the VPS**, as with the other services. |
+| Image | built by CI, published to GHCR with version tags | pins a released image tag; upgrades are a reviewed change |
+| Agent | user's choice; or built-in bot | Hermes (Telegram + ChatGPT) via MCP over `hermes-internal` |
+| Personal adapters | none built in; adapter interface only | Obsidian/second-brain adapter as an **optional plugin** enabled by config (e.g. via livesync-mcp, read-only first) |
 
-## Where does it run?
+Rules that keep this clean:
+- **No personal data or IDs in the public repo.** Everything personal is config + env on the VPS.
+- The public repo never deploys anywhere. CI only builds/tests/publishes the image.
+  Others run `compose.example.yaml` on their own machine/VPS.
+- Feature flags are config, not forks: `agent: mcp | builtin-bot`, `delivery: [rss, telegram]`,
+  `plugins: [obsidian]`. The "full version" is just the core with everything enabled.
+- The personal plugin can live in the public repo as a generic "Markdown vault" adapter
+  (useful to other Obsidian users); only the *configuration* is personal.
 
-Something has to run the pipeline unattended. Options:
+### Fitting into the existing second-brain VPS (proposal, needs approval later)
+- New Compose project `learncast`, own directory, joins `hermes-internal` so Hermes can
+  reach `http://learncast:8080/mcp`. **No docker socket, no host access for Hermes** — it
+  only gets an MCP URL.
+- Caddy serves `/feed/<secret-token>.xml` and the MP3s (or the container serves them and
+  Caddy proxies). Feed URL contains an unguessable token; optional basic auth.
+- Volumes: `data/` (SQLite, MP3s, notebook state), `secrets/` (NotebookLM auth file),
+  backed up by the existing backup job (MP3s can be excluded; they're regenerable-ish).
+- Telegram: notifications go out through Hermes (it already owns the bot), or via a
+  dedicated learncast bot token if Hermes can't push files — decide in Phase 2.
 
-| Host | Pros | Cons |
-|---|---|---|
-| **Own VPS** (e.g. Docker container) | Always on, can serve the RSS feed, can host an inbox endpoint | Needs Google cookies/master token stored on a server |
-| **Home PC** (Task Scheduler) | Cookies from your real browser, simplest auth | Only runs when PC is on — bad for "request from phone while out" |
-| **GitHub Actions** (cron or `workflow_dispatch`) | Free, zero infra, open-source-friendly, can be triggered from phone via the GitHub app/API | Google cookies as repo secrets; datacenter IPs may trigger Google login challenges; no persistent feed host (could use GitHub Pages/Releases — but then audio is public-ish) |
+## Google: separate bot account + Drive
 
-Proposal: design it as **one Docker image + a CLI**. Self-hosters run the container
-(VPS/home server/NAS); casual users run the CLI locally. GitHub Actions as an
-"advanced, try at your own risk" recipe, not the default.
+- learncast drives NotebookLM as a **dedicated Google account** that has Google AI Plus.
+  Note: AI Plus is per account, so it has to be on the bot account, or you use your main
+  account and accept the full-account credential on the VPS. **Decide before Phase 0.**
+- Share the uni course folders **read-only** with the bot account.
+- Unclear whether NotebookLM's Drive picker shows "Shared with me" files. Reports suggest
+  Drive search finds them, and `notebooklm-py` adds Drive sources by file ID, which should
+  work whenever the account has access. Fallback: add shortcuts to the shared folders into
+  the bot account's My Drive. **First thing to test in Phase 0.**
+- NotebookLM now syncs imported Docs/Slides with Drive automatically
+  ([Workspace update, May 2026](https://workspaceupdates.googleblog.com/2026/05/keep-your-sources-up-to-date-with-automatic-Drive-syncing-in-NotebookLM.html)).
+  → Option: one **persistent notebook per course** (all course files), and each episode
+  selects a subset of sources, instead of a fresh notebook per episode. Fewer
+  uploads, and the course notebook doubles as a normal study notebook in the app.
+- Quota with AI Plus: ~100 sources/notebook, ~6 audio overviews/day (**verify**; Google may
+  have switched to a compute budget).
+  ([fast.io limits](https://fast.io/resources/notebooklm-audio-overview-limit/),
+  [Gemini Notebook limits](https://geminiomniprompts.org/blog/notebooklm-limits/))
 
-## The mobile story
-
-Key realisation: **the phone never handles files.** It only sends a *request*
-(text + optional links). Everything else happens server-side, by reference.
-
-Inbox options, cheapest first:
-1. **Telegram bot** — text or voice message ("Podcast über X, Deutsch, 20 min fürs Laufen"),
-   share links into it from any app via the share sheet. Bot replies with the plan,
-   later with the episode. Works identically on Android/iOS, great for open-source users.
-2. **Share-sheet shortcut** → HTTP webhook (Android: HTTP Shortcuts app; iOS: Shortcuts).
-3. **Tiny PWA form** served by the container (topic, goal, language, course dropdown).
-4. **Email-in / GitHub issue** — zero UI, works anywhere.
-5. Later: the **Hermes agent** on the second-brain VPS as a conversational front-end.
-
-Output on the phone: podcast app subscribed to the private feed URL (token in URL),
-plus a notification when ready.
-
-## Google Drive (uni courses)
-
-- NotebookLM ingests Drive files natively (Docs, Slides, PDFs) — **pass references,
-  don't download**.
-- Gotcha: the Google account that owns the NotebookLM session must have access to the
-  Drive files. If we use a dedicated "bot" Google account (safer for the master token),
-  share the course folders with it read-only.
-- `courses.yaml` maps course names to folder IDs + default language + audience
-  description, so "Macro, chapter 5" just works.
-- Sources must be listed per file; a folder → file expansion step needs Drive read access
-  (via `notebooklm-py`'s Drive research, or the Drive API with a read-only OAuth scope).
-
-## Second brain (later, personal use)
-
-- Read-only adapter: pick notes by tag/folder (e.g. `#learn` or a "Podcast queue" note),
-  send their text as pasted-text sources.
-- The vault could also be a **request inbox**: a note with a checklist of topics →
-  episodes appear, item ticked, link written back (write-back must follow the vault's
-  AI-layer rules — design that together with you later).
-- Stays a plugin outside the open-source core, so the public repo has no personal coupling.
-
-## Failure modes to design for
-- Cookies expire / login challenge → health check (`auth check`) before each job, notify
-  the user with a one-step re-login instruction, keep jobs queued.
-- Daily audio quota hit → job waits until next day.
-- Generation fails or times out → retry once, then mark failed with the notebook link so
-  the user can press "Generate" in the app manually.
-- Undocumented API changes → pin `notebooklm-py` version, contract test run weekly.
-- Bad sources → curate step + "sources used" list in episode notes.
+## Failure modes
+- Auth expired / login challenge → `health` reports it, Hermes tells you on Telegram with a
+  one-step re-login runbook; jobs stay queued.
+- Quota exhausted → job waits for reset; the scheduler prioritises ad-hoc requests over reviews.
+- Generation fails → retry once, then report with the notebook link for a manual "Generate".
+- Upstream API change → pinned `notebooklm-py`, weekly contract test in CI against a test
+  account (optional), manual-mode fallback that sends you the brief to paste.
