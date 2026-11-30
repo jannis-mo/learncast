@@ -1,0 +1,37 @@
+# learncast configuration (non-secret). Secrets go in .env — see .env.example.
+public_base_url: https://learn.example.com   # where your reverse proxy serves learncast
+data_dir: /data
+feed_title: "My learning podcast"
+
+notebooklm:
+  storage_path: /secrets/storage_state.json   # created by `notebooklm login` (see docs/deploy.md)
+  # Safety net: refuse to run if the session belongs to another Google account.
+  expected_account: your-dedicated-account@gmail.com
+  daily_audio_limit: 3        # free: 3 · Google AI Plus: ~6 · Pro: 20 (keep a little headroom)
+  generation_timeout_seconds: 1800
+  keep_notebooks: true        # notebooks stay usable in the NotebookLM app
+
+defaults:
+  language: en
+  audience: "Curious adult learner"
+
+reviews:
+  enabled: true
+  offsets_days: [1, 5]        # spaced recall episodes after a core episode in a series
+  exam_drill_days_before: 2
+
+# Optional: one persistent NotebookLM notebook per course (add your Drive files in the
+# NotebookLM app once; they stay in sync). Episodes then pick sources by title.
+courses: {}
+#  macro-2:
+#    title: "Macroeconomics II"
+#    notebook_id: "00000000-0000-0000-0000-000000000000"
+#    language: en
+#    audience: "BSc economics student, knows intro macro"
+
+notify:
+  kind: log                   # telegram | ntfy | log
+
+mcp:
+  # Host headers the MCP endpoint accepts (DNS-rebinding protection).
+  allowed_hosts: ["learncast", "learncast:*", "localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*"]

@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+# local runtime data and secrets — never commit
+data/
+secrets/
+.env
+storage_state.json
+master_token.json
+config.yaml

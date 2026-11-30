@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "learncast"
+version = "0.1.0"
+description = "Self-hosted MCP tool server that turns learning goals into NotebookLM podcasts with spaced review episodes."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+  "notebooklm-py>=0.8.6,<0.9",
+  "mcp>=2.3,<3",
+  "starlette>=0.40",
+  "uvicorn>=0.30",
+  "pydantic>=2.7,<3",
+  "pyyaml>=6",
+  "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+# Needed only on the machine where you run the interactive `notebooklm login`.
+login = ["notebooklm-py[browser]>=0.8.6,<0.9"]
+
+[project.scripts]
+learncast = "learncast.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/learncast"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

@@ -1,0 +1,13 @@
+title: "Wie Zentralbanken die Inflation steuern"
+type: core
+language: de
+audience: "Interessierte Laien, keine VWL-Vorkenntnisse"
+goal: "Erklären können, wie ein Leitzinsentscheid bis zu den Preisen wirkt"
+key_terms: [Leitzins, Transmissionsmechanismus, Inflationserwartungen]
+must_cover:
+  - "Was der Leitzins ist und wer ihn festlegt"
+  - "Die Kanäle der Transmission"
+  - "Warum Erwartungen so wichtig sind"
+series: geldpolitik
+sources:
+  research: { query: "Geldpolitik Transmissionsmechanismus Leitzins Inflation", mode: fast, max_sources: 6 }

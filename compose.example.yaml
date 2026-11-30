@@ -1,0 +1,25 @@
+# Minimal self-hosted deployment. Put a TLS reverse proxy in front (Caddy, Traefik, ...)
+# and expose only /feed and /media publicly; keep /mcp and /api on a private network.
+services:
+  learncast:
+    image: ghcr.io/jannis-mo/learncast:latest   # or `build: .`
+    container_name: learncast
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      - ./data:/data
+      - ./secrets:/secrets
+    ports:
+      - "127.0.0.1:8080:8080"
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+          cpus: "1.0"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]

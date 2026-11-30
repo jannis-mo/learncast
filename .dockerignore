@@ -1,0 +1,9 @@
+.venv
+.git
+data
+secrets
+tests
+docs
+**/__pycache__
+.env
+config.yaml

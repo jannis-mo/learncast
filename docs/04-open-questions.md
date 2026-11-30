@@ -9,7 +9,9 @@
   the user's own agent (docs/02).
 - **Learning design** is evidence-based and series-oriented (docs/05).
 
-- **Telegram delivery:** through Hermes' webhook adapter + `MEDIA:` attachments (docs/02).
+- **Telegram delivery:** learncast sends via the Telegram Bot API with Hermes' bot, into the same chat (docs/02).
+- **Google account:** dedicated account in the AI Plus family group, with uni folders shared to it.
+- **Status (v0.1.0):** core, MCP server, API, feed, worker, spaced reviews, Telegram notifier, Docker image built and tested.
 
 ## Account choice: main account vs. separate account
 The VPS will store a NotebookLM web session (cookies, or a long-lived "master token").

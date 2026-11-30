@@ -104,7 +104,7 @@ Rules that keep this clean:
   Caddy proxies). Feed URL contains an unguessable token; optional basic auth.
 - Volumes: `data/` (SQLite, MP3s, notebook state), `secrets/` (NotebookLM auth file),
   backed up by the existing backup job (MP3s can be excluded; they're regenerable-ish).
-- Telegram: notifications and MP3s go out **through Hermes** (it already owns the bot); see below.
+- Telegram: learncast posts MP3s and study cards with Hermes' bot into the same chat (see below).
 
 ### Telegram delivery via Hermes (researched from Hermes docs, Nov 2026)
 Hermes can do everything needed, so learncast needs **no bot token of its own** in the
@@ -122,26 +122,21 @@ Hermes setup:
 - **MCP over HTTP** is supported (`url` + `headers` with `${VAR}` secrets), same pattern as
   the existing livesync-mcp service.
 
-Flow:
-```
-learncast job done
-  └─► POST http://hermes:8644/webhooks/learncast-done   (HMAC, internal network only)
-        payload: {title, type, series, key_points, quiz, audio_path:"/learncast-out/<id>.mp3", feed_url}
-  └─► Hermes route (agent mode, toolsets: [] / minimal, mirror_to_session: true)
-        prompt template → Hermes replies with companion text + "MEDIA:/learncast-out/<id>.mp3"
-  └─► Telegram: audio file + key points + self-test questions
-```
-Requirements on the Hermes side (a VPS change → needs approval later):
-1. Enable the webhook adapter and add a route + secret in Hermes `data/config.yaml` / `.env`.
-   Port stays internal (not published, not routed by Caddy).
-2. Mount learncast's output directory **read-only** into the Hermes container
-   (e.g. `/opt/second-brain/learncast/data/out:/learncast-out:ro`). That's a narrow data mount,
-   not host or docker-socket access.
-3. Register learncast as an HTTP MCP server for Hermes.
+**Verified on the VPS (Hermes v0.19.1 source):** a `deliver_only` webhook route sends
+**text only**; `MEDIA:` tags are not uploaded on that path. Native attachments go through
+the agent-reply and cron delivery paths, which would need an LLM turn and a shared file mount
+into the Hermes container.
 
-Open details to test: whether `deliver_only` routes also convert `MEDIA:` tags (would save
-the LLM turn); Telegram's bot upload ceiling (50 MB on the public Bot API is ~50 min at
-128 kbit/s; fine for 12–25 min segments; the feed stays the main player anyway).
+**Decision:** learncast sends the episode itself through the Telegram Bot API (`sendAudio`
+and a study-card message), **using the same bot and chat as Hermes**. Sending does not
+interfere with Hermes' polling, so everything lands in one chat. This means:
+- no LLM turn per delivery, deterministic;
+- no file mount into the Hermes container (Hermes runs as root with a terminal toolset, so
+  sharing less is better);
+- the same code path as open-source users who have no Hermes.
+
+Hermes only needs learncast registered as an MCP server (URL + bearer header). It learns
+about finished episodes through `list_episodes` when the user asks ("make a follow-up").
 
 Open-source users without Hermes: learncast's **built-in notifier** (own bot token via
 `sendAudio`, or ntfy) does the same job. The notifier is an interface: `hermes-webhook | telegram | ntfy | none`.
